@@ -967,6 +967,14 @@ _These features were discussed in the design phase but not yet implemented._
 | Directus / Payload CMS connectors | 💡 | `CMSIntegration`/`get_cms_integration()` (Phase 20) already shape the provider contract for these — see `app/core/integrations/factory.py`'s docstrings on each for exactly what a real implementation needs (Directus: no universal `locale` param, needs a translations-junction-collection mapping; Payload: a near-mechanical port of `StrapiIntegration`) |
 | WordPress / Contentful / Sanity connectors | 💡 | Not evaluated against the `CMSIntegration` shape yet — WordPress's multilingual support in particular is plugin-bolted (Polylang/WPML), not core, unlike Strapi/Directus/Payload |
 
+### Repo Integration
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| GitHub connector (`RepoIntegration` + `GitHubIntegration`) | ✅ | "Push content in and extract content to GitHub or a dev team's own tools" — a repo as a content source/sink, for teams keeping copy in version control rather than a CMS. `GET /integrations/github/pull` reads a file at a repo/path/ref; `POST /integrations/github/push` writes one unit's translation + its full provenance record (as a `{path}.provenance.json` sidecar) via a pull request; `POST /integrations/github/export-pr` does the same for a whole project's combined JSON/XLIFF export. **PR-only by design — no direct-commit path**: `open_pull_request` is idempotent per branch name, pushing new commits onto an already-open PR rather than erroring or opening a second one. `app/core/integrations/github.py`, `app/core/github_service.py`, `app/api/github_integration.py`, `tests/test_github_integration.py`. |
+| GitHub Enterprise Server | ✅ | Same provider — `GITHUB_API_BASE` pointed at `https://{host}/api/v3` |
+| GitLab / Bitbucket connectors | 💡 | The `RepoIntegration` contract (`app/core/integrations/base.py`) is shaped for these — a per-provider port of `GitHubIntegration` against each one's merge/pull-request API |
+
 ### AI Act & Regulatory Compliance
 
 | Feature | Status | Notes |
@@ -990,7 +998,7 @@ _These features were discussed in the design phase but not yet implemented._
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| API key authentication | 💡 | `api_key_required`/`api_key` settings exist but are unenforced anywhere |
+| API key authentication | ✅ | `API_KEY_REQUIRED=true` + `API_KEY=...` now gates every `/api/` route behind a required `X-API-Key` header (`app/core/security.py`, a single middleware rather than a per-router dependency) — off by default. Exempts the TMS webhook, which already authenticates via its own shared `?secret=`. Added alongside the GitHub repo integration above, since that's the first write path with access to a dev team's own infrastructure. `tests/test_api_key_auth.py`. |
 | OAuth2 / JWT support | 💡 | Enterprise SSO integration |
 | Organisation / project namespacing | 💡 | Isolate provenance records per client |
 | Role-based access control (RBAC) | 💡 | PM / reviewer / admin roles — review notes/redrive approvals currently take a free-text actor name, not an authenticated identity |

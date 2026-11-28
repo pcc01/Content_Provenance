@@ -26,10 +26,11 @@ from app.api import (
     translations, provenance, search, xliff_export, xliff_import, redrive, images,
     notes, documents, pages, audit, style, tm, vendors, consistency, quality,
     quality_reports, models,
-    json_export, json_import, integrations, tms,
+    json_export, json_import, integrations, tms, github_integration,
 )
 from app.core.database import init_db
 from app.core.haystack_pipeline import init_haystack
+from app.core.security import enforce_api_key
 
 
 @asynccontextmanager
@@ -66,6 +67,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# API_KEY_REQUIRED=true gates every /api/ route behind X-API-Key (see
+# app/core/security.py) — off by default, so this is a no-op until a
+# deployment opts in.
+app.middleware("http")(enforce_api_key)
+
 # Register routers
 app.include_router(translations.router, prefix="/api/v1/translations", tags=["Translations"])
 app.include_router(notes.router, prefix="/api/v1/translations", tags=["Notes"])
@@ -100,6 +106,7 @@ app.include_router(quality.router, prefix="/api/v1/quality", tags=["Automatic Qu
 app.include_router(models.router, prefix="/api/v1/models", tags=["Model Discovery"])
 app.include_router(integrations.router, prefix="/api/v1/integrations/cms", tags=["CMS Integrations"])
 app.include_router(tms.router, prefix="/api/v1/integrations/tms", tags=["TMS Integrations"])
+app.include_router(github_integration.router, prefix="/api/v1/integrations/github", tags=["GitHub Integration"])
 
 
 # The Review Shell (frontend/) is a Vite+React app now, not a static HTML

@@ -31,6 +31,9 @@ class DeploymentContext(str, Enum):
     # generic API context above so a deployment's provenance trail makes
     # clear it landed via the CMS integration, not an arbitrary API caller.
     CMS = "cms"
+    # A GitHub integration push (app/core/github_service.py) — a pull
+    # request opened against a dev team's own repo, distinct from CMS above.
+    GITHUB = "github"
     OTHER = "other"
 
 
@@ -1208,4 +1211,80 @@ class TMSStatusResponse(BaseModel):
     provider: str
     configured: bool
     project_id: Optional[str] = None
+    detail: Optional[str] = None
+
+
+# ── Repo Integration (GitHub) — app/api/github_integration.py,
+# app/core/github_service.py ─────────────────────────────────────────────
+
+class GitHubPullResponse(BaseModel):
+    provider: str
+    repo: str
+    path: str
+    ref: str
+    source_text: str
+    # Hand this to POST /api/v1/translations as source_text's companion —
+    # same "pull just fetches text" split CMSPullResponse.source_id uses.
+    source_id: str
+    sha: Optional[str] = None
+
+
+class GitHubPushRequest(BaseModel):
+    unit_id: str
+    provider: Optional[str] = None  # defaults to settings.repo_provider
+    repo: str = Field(..., example="my-team/my-site")
+    path: str = Field(..., example="content/fr/welcome.md")
+    # Defaults to settings.github_base_branch when omitted.
+    base: Optional[str] = None
+    # Defaults to "content-provenance/{unit_id[:8]}" when omitted. Reusing a
+    # branch name on a later call pushes a new commit onto the same PR
+    # instead of opening a second one.
+    branch: Optional[str] = None
+    # Where the full ProvenanceRecord is written alongside the content, as
+    # its own JSON file. Defaults to "{path}.provenance.json".
+    provenance_path: Optional[str] = None
+
+
+class GitHubPushResponse(BaseModel):
+    deployment_id: str
+    provider: str
+    repo: str
+    path: str
+    provenance_path: str
+    base: str
+    branch: str
+    pull_request_number: int
+    pull_request_url: str
+    pull_request_created: bool  # False if an already-open PR from this branch was reused
+
+
+class GitHubExportRequest(BaseModel):
+    project_id: str
+    provider: Optional[str] = None
+    repo: str = Field(..., example="my-team/my-site")
+    # Where the single combined export document is written in the repo,
+    # e.g. "translations/project-42.json". format picks json vs xliff.
+    path: str = Field(..., example="translations/export.json")
+    format: str = "json"  # "json" | "xliff"
+    base: Optional[str] = None
+    branch: Optional[str] = None
+
+
+class GitHubExportResponse(BaseModel):
+    provider: str
+    repo: str
+    path: str
+    format: str
+    unit_count: int
+    base: str
+    branch: str
+    pull_request_number: int
+    pull_request_url: str
+    pull_request_created: bool
+
+
+class GitHubStatusResponse(BaseModel):
+    provider: str
+    configured: bool
+    api_base: Optional[str] = None
     detail: Optional[str] = None

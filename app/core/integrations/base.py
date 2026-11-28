@@ -127,3 +127,56 @@ class TMSIntegration(ABC):
         and parse it. Returns a TMSApprovalEvent for an approval event, or
         None for events we don't act on."""
         raise NotImplementedError
+
+
+# ── Repo (VCS) integration ──────────────────────────────────────────────────
+#
+# A "push content into a dev team's own tools" path that's neither a CMS
+# (no single addressable entry/field — a git repo is a tree of files at a
+# ref) nor a TMS (no review workflow API of its own — review happens as an
+# ordinary pull request). Pull is the same shape as CMSIntegration.pull_field
+# (read one file's current text); push is PR-only by design (see ROADMAP.md) —
+# a dev team calling this from CI should never get an unreviewed commit
+# landing on their default branch, so there is no direct-commit method here
+# at all, only open_pull_request. Same failure convention as the CMS/TMS
+# integrations: raise plain ValueError, mapped to an HTTPException by the API
+# layer (see app/api/github_integration.py).
+
+
+class RepoFile(BaseModel):
+    """One file read back from a repo at a given ref."""
+    path: str
+    ref: str
+    content: str
+    sha: Optional[str] = None  # the provider's blob/file sha, where it has one
+
+
+class PullRequestResult(BaseModel):
+    """What opening (or reusing) a pull request returns."""
+    number: int
+    url: str
+    branch: str
+    created: bool  # False if a PR from this branch was already open and was reused/updated
+
+
+class RepoIntegration(ABC):
+    provider: str
+
+    @abstractmethod
+    async def pull_file(self, *, repo: str, path: str, ref: str) -> Optional[RepoFile]:
+        """Read `path`'s current content at `ref` (branch, tag, or commit
+        sha). None if the file doesn't exist at that ref."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def open_pull_request(
+        self, *, repo: str, base: str, branch: str, title: str, body: str,
+        files: Dict[str, str],
+    ) -> PullRequestResult:
+        """Create `branch` off `base` if it doesn't already exist, commit
+        `files` ({path: content}) onto it, and open a PR from `branch` into
+        `base` — or, if a PR from `branch` is already open, push the new
+        commit onto it and return the existing PR instead of erroring. This
+        is the ONLY write path this integration exposes; there is no
+        direct-commit-to-base method."""
+        raise NotImplementedError
