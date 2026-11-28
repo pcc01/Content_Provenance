@@ -31,6 +31,9 @@ class DeploymentContext(str, Enum):
     # generic API context above so a deployment's provenance trail makes
     # clear it landed via the CMS integration, not an arbitrary API caller.
     CMS = "cms"
+    # A GitHub integration push (app/core/github_service.py) — a pull
+    # request opened against a dev team's own repo, distinct from CMS above.
+    GITHUB = "github"
     OTHER = "other"
 
 
@@ -72,6 +75,7 @@ class RedriveOutcome(str, Enum):
     NO_BUDGET = "no_budget"
     PENDING_APPROVAL = "pending_approval"  # human-in-the-loop: redriven text proposed, not yet applied
     REJECTED = "rejected"                  # a human reviewer declined the proposed redrive
+    SENT_TO_TMS = "sent_to_tms"            # routed to a TMS (Crowdin) for human review — resolved by its webhook
 
 
 class QualityReportStatus(str, Enum):
@@ -365,6 +369,10 @@ class RoutingTarget(BaseModel):
     action: RecommendedAction
     provider: Optional[str] = None  # a translation-backend provider name
     model: Optional[str] = None
+    # For action=human: where the review happens. None / "in_app" = the
+    # built-in PENDING_APPROVAL queue; "crowdin" = push to the TMS instead
+    # (app/core/tms_service.send_unit_for_review), resolved by its webhook.
+    review_venue: Optional[str] = None
 
 
 class RedriveRouting(BaseModel):
@@ -1022,6 +1030,62 @@ class SearchRequest(BaseModel):
     top_k: int = Field(10, ge=1, le=50)
 
 
+# ─── Translate Workbench (initial-translation tab) ───────────────────────────
+
+class UpdateTargetRequest(BaseModel):
+    """Inline edit of a unit's target_text from the review grid — persisted as
+    a new `human_edit` version by save_translation_unit's diff check."""
+    target_text: str = Field(..., min_length=1, max_length=50000)
+    edited_by: Optional[str] = None
+
+
+class TranslateUnitRequest(BaseModel):
+    """(Re)translate an existing unit in place with a chosen engine — the
+    workbench's 'from units' source. provider/model override the app default
+    for this call only (see TranslateRequest)."""
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    style_guide_id: Optional[str] = None
+
+
+class CreateTextDocumentRequest(BaseModel):
+    """Turn pasted copy into a first-class Document (one unit per paragraph),
+    so subsequent text can be appended into the same comprehensive document."""
+    title: str = Field(..., min_length=1)
+    source_language: str = Field(..., example="en-US")
+    target_language: str = Field(..., example="fr-FR")
+    text: str = Field(..., min_length=1)
+    method: TranslationMethod = TranslationMethod.AI
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    style_guide_id: Optional[str] = None
+    # Review-grouping hint only ("paragraph" | "document"); units are always
+    # split paragraph-wise regardless — see app/api/documents.py.
+    segmentation: str = "paragraph"
+
+
+class CreateUrlDocumentRequest(BaseModel):
+    """Fetch a web page's readable text and translate it as a document — the
+    workbench's "from URL" source."""
+    url: str = Field(..., min_length=1)
+    source_language: str = Field(..., example="en-US")
+    target_language: str = Field(..., example="fr-FR")
+    method: TranslationMethod = TranslationMethod.AI
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    style_guide_id: Optional[str] = None
+    segmentation: str = "paragraph"
+    title: Optional[str] = None
+
+
+class AppendDocumentSegmentsRequest(BaseModel):
+    """Append more source text to an existing document as further segments."""
+    text: str = Field(..., min_length=1)
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    style_guide_id: Optional[str] = None
+
+
 # ─── Phase 13 API request/response schemas ───────────────────────────────────
 
 class CreateStyleGuideRequest(BaseModel):
@@ -1117,3 +1181,110 @@ class CMSPullResponse(BaseModel):
     # pulling and deciding how to translate are separate concerns (see
     # cms_service.pull_source_from_cms's docstring).
     source_id: str
+
+
+# ── TMS Integration (Crowdin) — app/api/tms.py, app/core/tms_service.py ────
+
+class TMSSendRequest(BaseModel):
+    unit_id: str
+    provider: Optional[str] = None                 # defaults to settings.tms_provider
+    include_mt_draft: bool = True                  # add unit.target_text as a suggestion
+    include_quality_note: bool = True              # attach latest score/flags as a comment
+
+
+class TMSSendResponse(BaseModel):
+    unit_id: str
+    provider: str
+    string_id: str
+    created: bool                                  # was the source string newly created
+    suggestion_added: bool
+    comment_added: bool
+
+
+class TMSWebhookResult(BaseModel):
+    applied: bool
+    unit_id: Optional[str] = None
+    detail: str
+
+
+class TMSStatusResponse(BaseModel):
+    provider: str
+    configured: bool
+    project_id: Optional[str] = None
+    detail: Optional[str] = None
+
+
+# ── Repo Integration (GitHub) — app/api/github_integration.py,
+# app/core/github_service.py ─────────────────────────────────────────────
+
+class GitHubPullResponse(BaseModel):
+    provider: str
+    repo: str
+    path: str
+    ref: str
+    source_text: str
+    # Hand this to POST /api/v1/translations as source_text's companion —
+    # same "pull just fetches text" split CMSPullResponse.source_id uses.
+    source_id: str
+    sha: Optional[str] = None
+
+
+class GitHubPushRequest(BaseModel):
+    unit_id: str
+    provider: Optional[str] = None  # defaults to settings.repo_provider
+    repo: str = Field(..., example="my-team/my-site")
+    path: str = Field(..., example="content/fr/welcome.md")
+    # Defaults to settings.github_base_branch when omitted.
+    base: Optional[str] = None
+    # Defaults to "content-provenance/{unit_id[:8]}" when omitted. Reusing a
+    # branch name on a later call pushes a new commit onto the same PR
+    # instead of opening a second one.
+    branch: Optional[str] = None
+    # Where the full ProvenanceRecord is written alongside the content, as
+    # its own JSON file. Defaults to "{path}.provenance.json".
+    provenance_path: Optional[str] = None
+
+
+class GitHubPushResponse(BaseModel):
+    deployment_id: str
+    provider: str
+    repo: str
+    path: str
+    provenance_path: str
+    base: str
+    branch: str
+    pull_request_number: int
+    pull_request_url: str
+    pull_request_created: bool  # False if an already-open PR from this branch was reused
+
+
+class GitHubExportRequest(BaseModel):
+    project_id: str
+    provider: Optional[str] = None
+    repo: str = Field(..., example="my-team/my-site")
+    # Where the single combined export document is written in the repo,
+    # e.g. "translations/project-42.json". format picks json vs xliff.
+    path: str = Field(..., example="translations/export.json")
+    format: str = "json"  # "json" | "xliff"
+    base: Optional[str] = None
+    branch: Optional[str] = None
+
+
+class GitHubExportResponse(BaseModel):
+    provider: str
+    repo: str
+    path: str
+    format: str
+    unit_count: int
+    base: str
+    branch: str
+    pull_request_number: int
+    pull_request_url: str
+    pull_request_created: bool
+
+
+class GitHubStatusResponse(BaseModel):
+    provider: str
+    configured: bool
+    api_base: Optional[str] = None
+    detail: Optional[str] = None

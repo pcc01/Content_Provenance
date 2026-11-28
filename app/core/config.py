@@ -1,10 +1,26 @@
 """
 Application configuration loaded from environment variables.
-Uses pydantic-settings for type-safe env var parsing.
+
+Every field below reads os.getenv at class-definition time, so a local .env
+has to be loaded into the process environment *before* this module's body
+runs. load_dotenv() here does that for every entry point (uvicorn, pytest,
+one-off scripts) — previously only docker-compose injected .env, so
+`make run` / bare `uvicorn` silently fell back to the built-in defaults
+(notably POSTGRES_PORT=5432, which collides with an unrelated local stack).
 """
 
 import os
+from pathlib import Path
 from typing import List
+
+from dotenv import load_dotenv
+
+# Resolved relative to the repo root (app/core/config.py -> parents[2]) so it
+# works regardless of the process CWD. No-op if the file is absent, and it
+# never overrides a variable already set in the environment — so real
+# container/production env vars and `uvicorn --env-file` still take
+# precedence over a stray .env on disk.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 class Settings:
@@ -154,6 +170,46 @@ class Settings:
     strapi_base_url: str = os.getenv("STRAPI_BASE_URL", "")
     strapi_api_token: str = os.getenv("STRAPI_API_TOKEN", "")
     strapi_timeout_seconds: float = float(os.getenv("STRAPI_TIMEOUT_SECONDS", "15"))
+
+    # ── TMS Integration (app/core/integrations/, app/core/tms_service.py) ─────
+    # A TMS manages the translation/review workflow (Crowdin, Phrase,
+    # Lokalise, ...) — distinct from a CMS, which publishes content. Only
+    # "crowdin" is implemented; others fail loudly via get_tms_integration().
+    tms_provider: str = os.getenv("TMS_PROVIDER", "crowdin")
+    # crowdin.com: https://api.crowdin.com/api/v2 ; Crowdin Enterprise:
+    # https://{organization}.api.crowdin.com/api/v2
+    crowdin_base_url: str = os.getenv("CROWDIN_BASE_URL", "https://api.crowdin.com/api/v2")
+    crowdin_project_id: str = os.getenv("CROWDIN_PROJECT_ID", "")
+    crowdin_api_token: str = os.getenv("CROWDIN_API_TOKEN", "")
+    # String-based Crowdin projects attach strings to a branch. Blank = use
+    # the project's first branch (usually "main"); set a name to target /
+    # create a specific one.
+    crowdin_branch: str = os.getenv("CROWDIN_BRANCH", "")
+    # Shared secret appended as ?secret=… to the webhook callback URL and
+    # verified (hmac.compare_digest) on every inbound POST /integrations/tms/webhook.
+    crowdin_webhook_secret: str = os.getenv("CROWDIN_WEBHOOK_SECRET", "")
+    crowdin_timeout_seconds: float = float(os.getenv("CROWDIN_TIMEOUT_SECONDS", "20"))
+
+    # ── Repo Integration (GitHub) ────────────────────────────────────────────
+    # "Push content in and extract content to GitHub" — a dev team's own repo
+    # as a content source/sink. PR-only by design (see app/api/
+    # github_integration.py / ROADMAP.md): there is no direct-commit-to-base
+    # path, only open_pull_request. Only "github" is implemented.
+    repo_provider: str = os.getenv("REPO_PROVIDER", "github")
+    # Classic PAT (repo scope) or a GitHub App installation token with
+    # Contents: Read & write + Pull requests: Read & write on the target repo.
+    github_token: str = os.getenv("GITHUB_TOKEN", "")
+    # https://api.github.com for github.com; https://{host}/api/v3 for a
+    # GitHub Enterprise Server instance.
+    github_api_base: str = os.getenv("GITHUB_API_BASE", "https://api.github.com")
+    # Default base branch a pull request targets when a request doesn't
+    # specify one.
+    github_base_branch: str = os.getenv("GITHUB_BASE_BRANCH", "main")
+    # Optional — attributes commits to a named bot identity instead of the
+    # token's own account. Both or neither.
+    github_commit_author_name: str = os.getenv("GITHUB_COMMIT_AUTHOR_NAME", "")
+    github_commit_author_email: str = os.getenv("GITHUB_COMMIT_AUTHOR_EMAIL", "")
+    github_timeout_seconds: float = float(os.getenv("GITHUB_TIMEOUT_SECONDS", "20"))
 
     # ── CORS ──────────────────────────────────────────────────────────────────
     @property

@@ -78,8 +78,10 @@ Claude/OpenAI/Gemini API key actually has access to.
 
 The Review Shell is segmented into four workflows matching how the work
 actually happens: **Content Creation** (define voice, import legacy content
-— TMX, XLIFF, CSV, or documents — write/check/translate new copy), **Quality
-Review** (in-context review, the 3-step Redrive Console, layout-aware
+— TMX, XLIFF, CSV, or documents — write/check new copy, and the Translate
+workbench: batch-translate + inline-review with a chosen engine, TM
+suggestions, XLIFF assembly), **Quality Review** (in-context review, the
+3-step Redrive Console, layout-aware
 deck/PDF review, the DOCX bilingual reader, image localization + OCR, vendor
 scorecard, cross-document consistency), **Audit** (third-party site
 i18n/compliance review, a separate concern, optionally crawling as an
@@ -425,7 +427,7 @@ arbitrary grouping:
 
 | Segment | Pages | What it's for |
 |---------|-------|----------------|
-| **Content Creation** | Create, Style Guides, Import, Documents | Everything BEFORE a translation exists: define brand voice (Style Guides), bring in legacy vendor content (Import — TMX, XLIFF, and the Import page's ingest ledger), write/check/translate new copy (Create), or bulk-import a `.txt`/`.md`/`.csv` file (Documents) |
+| **Content Creation** | Create, Translate, Style Guides, Import, Documents | Everything BEFORE a translation exists: define brand voice (Style Guides), bring in legacy vendor content (Import — TMX, XLIFF, and the Import page's ingest ledger), write/check a single string (Create), batch-translate + inline-review pasted copy / untranslated units / a document with a chosen engine (**Translate**), or bulk-import a `.txt`/`.md`/`.csv` file (Documents) |
 | **Quality Review** | Review, Live (extension), Redrive, Decks, Docs, Images, Vendor Scorecard, Consistency, Search | Everything about evaluating and improving translations already in the system — in-context review (SDK-tagged app, live browser tab, or any URL), the 3-step **Redrive Console** (evaluate → quality report → routed redrive), layout-aware **deck/PDF review** (Decks), the **bilingual reader** for DOCX/flow docs (Docs), image localization + OCR, per-vendor scoring, cross-document term/tone consistency, semantic/keyword search |
 | **Audit** | (single page) | A THIRD-PARTY site compliance tool — genuinely separate from this system's own translations; optionally authenticated (see [Authenticated Crawling/Fetching](#authenticated-crawlingfetching)) |
 | **Analytics** | (single page) | System-wide totals and charts (by-method bar chart, by-status donut chart) aggregating across all three segments above |
@@ -450,7 +452,9 @@ live-populated model dropdown — see [Model Discovery](#model-discovery).
 | `GET`  | `/api/v1/translations/` | List all translation units (filter by language, method, status) |
 | `GET`  | `/api/v1/translations/batch?ids=a,b,c` | Bulk lookup with latest quality score — what the review overlay uses to score a whole page in one call |
 | `GET`  | `/api/v1/translations/{id}` | Get a specific translation unit |
-| `GET`  | `/api/v1/translations/{id}/versions` | Full edit history (initial / human_edit / import / redrive / revert), each version attributed to its own named agent — human or AI |
+| `PATCH`| `/api/v1/translations/{id}` | Edit a unit's `target_text` inline (Translate Workbench review grid) — persisted as a new `human_edit` version, never an in-place rewrite |
+| `POST` | `/api/v1/translations/{id}/translate` | (Re)translate an existing unit's source in place with a chosen `provider`/`model` — the workbench's "from units" path for content already in the system but untranslated |
+| `GET`  | `/api/v1/translations/{id}/versions` | Full edit history (initial / human_edit / mt / import / redrive / revert), each version attributed to its own named agent — human or AI |
 | `POST` | `/api/v1/translations/{id}/versions/{version_id}/revert` | Phase 9: restore an earlier version's text as a new version (never rewrites history) |
 | `POST` | `/api/v1/translations/{id}/deploy` | Record a new deployment location |
 | `PUT`  | `/api/v1/translations/{id}/review` | Mark as human-reviewed — takes a `reviewer_name`, resolved to a named `Person` agent, not just a boolean flag |
@@ -480,7 +484,7 @@ just the API — its "Details" tab has a "Record a deployment" form and a
 ```
 
 `method`: `ai` | `human` | `hybrid`  
-`context`: `website` | `banner_ad` | `marketing_campaign` | `email` | `mobile_app` | `social_media` | `print` | `api`  
+`context`: `website` | `banner_ad` | `marketing_campaign` | `email` | `mobile_app` | `social_media` | `print` | `api` | `cms` | `other`  
 `provider`/`model`: optional per-request overrides — see
 [Translation & Evaluation Backends](#translation--evaluation-backends).
 
@@ -577,6 +581,19 @@ stubborn unit → Claude is one request. An `mt` route is **applied only if its
 second-pass score clears the report threshold** (and `second_review` is off);
 otherwise it's held as `PENDING_APPROVAL` with the reason. `scoring_provider`
 (evaluate) and the redrive engine (retranslate) stay independent.
+
+**In the Console** these choices are collected in one **Pipeline — models &
+approval gates** panel at the top: an *Evaluate with* picker and a *Retranslate
+with* picker (each a provider dropdown plus a live model dropdown from
+[Model Discovery](#model-discovery)), where the retranslate engine is the
+default for every routed MT / human-draft in step 3 and any bucket can tick
+*Override the pipeline engine* to pick its own. Three toggles gate the run:
+*pause on the quality report before routing* (on by default — off drops
+straight from evaluate to routing), *require me to approve the routing plan*
+(surfaces a per-bucket **action + engine** plan table and a confirm checkbox
+that must be ticked before "Run redrive" enables), and *second review* (holds
+every MT candidate for sign-off regardless of score). Held items show
+Approve / Reject buttons inline on the run's results table.
 
 ### Style Guides, Glossary & Voice Check (pgGraph retrieval)
 
@@ -692,12 +709,16 @@ builder as text (`SourceImage`/`TranslatedImage` entities).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/v1/documents/import` | Upload a `.txt`/`.md`/`.csv`/`.pptx`/`.pdf`/`.docx` file — segmented and translated immediately |
+| `POST` | `/api/v1/documents/import` | Upload a `.txt`/`.md`/`.csv`/`.pptx`/`.pdf`/`.docx` file — segmented and translated immediately (optional `provider`/`model` engine override) |
+| `POST` | `/api/v1/documents` | Turn pasted copy into a first-class document (one unit per paragraph) with a chosen engine — the Translate Workbench's "paste text" source; `segmentation` (`paragraph`\|`document`) is a review-grouping hint only |
+| `POST` | `/api/v1/documents/from-url` | Fetch a web page's readable text (headless Chromium — JS-rendered pages work) and translate it as a document; `503` without Playwright, `400`/`403`/`422` for bad scheme / robots.txt / no text |
+| `POST` | `/api/v1/documents/{id}/segments` | Append more source text to an existing document as further paragraph segments — "subsequent content integrates into the more comprehensive document" |
 | `GET`  | `/api/v1/documents` | Recent imported documents, newest first — the review pickers |
 | `GET`  | `/api/v1/documents/{id}` | Document metadata |
 | `GET`  | `/api/v1/documents/{id}/segments` | Ordered segments for a target language (flow-format bilingual reader) |
 | `GET`  | `/api/v1/documents/{id}/structure` | Slides/pages in order, each with its text shapes (`kind`, `reading_order`, fractional bbox `x/y/w/h`) joined to their `TranslationUnit`; speaker notes / flow-doc paragraphs come back as shapes with no geometry |
 | `GET`  | `/api/v1/documents/{id}/export.pptx` \| `export.docx` | Round-trip — the target-language text written back into the original file, layout/styles preserved (`503` when the parser isn't importable) |
+| `GET`  | `/api/v1/documents/{id}/export.xliff?target_language=…` | Assemble the whole document's segments into one XLIFF 2.0 document (reuses the per-project XLIFF builder); logged in the ingest ledger |
 
 Text/Markdown segment on blank lines; CSV segments **one unit per row** (optional
 `source_column`). **PPTX** (`pptx_extract.py`, `python-pptx`) and **PDF**
@@ -726,6 +747,33 @@ translatable image, creates one `TranslationUnit` per detected line, translates
 each, and wires them into an `ImageTranslationUnit.overlay_text_unit_ids` so the
 overlay can box each label on the image. `503` when the Tesseract binary isn't
 available (`pip install pytesseract` + the OS package, or `TESSERACT_CMD`).
+
+### Translate Workbench (Content Creation → Translate)
+
+Step 1 of the **translate → evaluate → report → redrive** pipeline, and the
+first UI home for initial translation as a batch (the older Create tab does one
+string at a time). `TranslateWorkbench.tsx` has five sources — **paste text**
+(→ `POST /documents`, one unit per paragraph), **upload a file** (→
+`POST /documents/import`, any of `.txt`/`.md`/`.csv`/`.pptx`/`.pdf`/`.docx`),
+**from URL** (→ `POST /documents/from-url`, readable page text via headless
+Chromium), **from units** (list `status=pending` units →
+`POST /translations/{id}/translate` each, in place), and **existing document**
+(load its segments, then `POST /documents/{id}/segments` to grow it). One
+`ModelPicker` (`TRANSLATE_PROVIDERS`) sets the engine for whichever source;
+segmentation is **always paragraph-level** on the backend, and the "Review by"
+toggle (`paragraph` | `document`) only decides whether the review grid approves
+row-by-row or collapses to one **Approve all**.
+
+Reviewing is inline: each target is an editable box saved via
+`PATCH /translations/{id}` (a new `human_edit` version), approved via the existing
+`PUT /translations/{id}/review`. Uploading a **TMX** here (same `POST /tm/import`
+as the Import tab) means any segment whose source is ≥ 0.90 similar
+(`difflib.SequenceMatcher`) to a memory entry is stored with the **TM target
+verbatim** (`translation_method=hybrid`, `status=pending`) and the machine
+translation kept alongside as `metadata.mt_suggestion` — the row shows a `TM nn%`
+chip and a **use MT suggestion** button. When the source is a document, the
+footer links **Export XLIFF 2.0** (`/documents/{id}/export.xliff`) and, for a
+`.docx`, the round-trip `.docx`.
 
 ### Pages (review any URL, no app changes required)
 
@@ -779,7 +827,10 @@ full design.
 Phase 10 adds a browser extension (`frontend/extension/`, Manifest V3) that
 runs this same harvest/match engine against a real tab's live DOM instead of
 an anonymous fetch — cookies, session, and client-side routing all work for
-free. It tags matched elements with `data-tu-id` but never swaps a live
+free. `npm run build:extension` produces both a Chrome/Chromium build
+(`extension/dist/`, `background.service_worker`) and a Firefox build
+(`extension/dist-firefox/`, `background.scripts` + a `gecko` add-on id) from
+the same `chrome.*`-namespace code — see `frontend/extension/README.md`. It tags matched elements with `data-tu-id` but never swaps a live
 page's text (unlike the fetch mode above). A reviewer using either mode can
 also type their own draft for a segment (`SegmentDrawer`'s "Propose
 translation") or leave a page-level note; proposals show as a dashed-purple
@@ -937,6 +988,97 @@ a route on this app, so it's never contending with `app`'s own port) that
 the bootstrap script grants public read access to — push a translation,
 refresh the page, watch the CMS entry's live text and provenance panel
 update with no rebuild step.
+
+### TMS Integration (Crowdin)
+
+Sits **around** a team's existing TMS rather than replacing it: quality-gate
+and pre-translate before strings reach the human queue, then pull approved
+translations back into this system's provenance/redrive pipeline. A TMS
+manages the translation *workflow* (Crowdin, Phrase, Lokalise, ...) —
+distinct from the CMS integration above, which publishes finished content.
+Provider-abstracted the same way (`TMSIntegration` + `get_tms_integration()`,
+`app/core/integrations/base.py` / `crowdin.py` / `factory.py`); **Crowdin** is
+the only working provider. The source string's `identifier` is the
+`TranslationUnit` id, so an approval finds its way home.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/v1/integrations/tms/send` | Push a unit's source string to the TMS, with its `target_text` as a **translation suggestion** and its latest quality score/flags as a **comment** (`unit_id`, `provider?`, `include_mt_draft?`, `include_quality_note?`). Logs an outbound `crowdin` ingest event. |
+| `POST` | `/api/v1/integrations/tms/setup-webhook` | One-time: register the project's `suggestion.approved` webhook (`callback_url`, which must already carry `?secret=<CROWDIN_WEBHOOK_SECRET>`). Idempotent. |
+| `POST` | `/api/v1/integrations/tms/webhook` | Inbound approval webhook. Auth is the shared `?secret=` (`hmac.compare_digest`; `401` on mismatch). An approved translation becomes a new **HYBRID, reviewed** version of the unit (`source_event="tms_review"`), provenance is rebuilt, and any open redrive item for the unit is closed. |
+| `GET`  | `/api/v1/integrations/tms/pull?unit_id=` | Polling fallback for deployments with no public webhook URL — fetch the unit's current approved translation and apply it if it differs. |
+| `GET`  | `/api/v1/integrations/tms/status` | Whether the provider is configured — never echoes the token. |
+
+**Redrive routing → Crowdin.** `RoutingTarget.review_venue` (`in_app` \|
+`crowdin`) lets the **Redrive Console** send a whole `human` bucket to Crowdin
+for review instead of the in-app `PENDING_APPROVAL` queue: the fresh redrive
+draft goes as a suggestion, the item is marked `SENT_TO_TMS`, and its
+`suggestion.approved` webhook later closes it. If Crowdin is unconfigured or
+errors, the route **falls back** to the in-app queue — a misconfiguration
+never fails a run. In the UI it's a per-bucket "Send to Crowdin for review"
+checkbox, with a Crowdin status / webhook-setup panel in the console's Tools
+section.
+
+Configure via `.env` — `TMS_PROVIDER`, `CROWDIN_BASE_URL` (crowdin.com vs
+Enterprise), `CROWDIN_PROJECT_ID`, `CROWDIN_API_TOKEN` (a Personal Access
+Token with `project` scope), `CROWDIN_WEBHOOK_SECRET`, and optionally
+`CROWDIN_BRANCH` (blank = the project's first branch, usually `main`). A
+**string-based** Crowdin project is assumed — its strings are attached to a
+branch, which `CrowdinIntegration` resolves/creates automatically. File-based
+projects and Phrase/Lokalise/Transifex providers are prepared for in the
+contract but not built.
+
+Verified end-to-end against a real crowdin.com project: `/status` → `/send`
+(string + suggestion + comment land, confirmed via the Crowdin API) → approve
+in Crowdin → `/pull` applies it as a `tms_review` HYBRID version → and the
+full **Redrive Console → Crowdin → approve → pull** loop closing the
+`SENT_TO_TMS` redrive item. The graceful fallback (Crowdin error → in-app
+`pending_approval`, run still completes) is verified too. The `/webhook`
+endpoint shares `/pull`'s apply path; a live webhook check just needs a
+public callback URL.
+
+### Repo Integration (GitHub)
+
+The "push content in and extract content to GitHub or a dev team's own
+tools" path — a GitHub repo as a content source/sink, for teams that keep
+copy/content in version control rather than a CMS. Provider-abstracted the
+same way as the CMS/TMS integrations above (`RepoIntegration` +
+`get_repo_integration()`, `app/core/integrations/base.py` / `github.py` /
+`factory.py`); **GitHub** (github.com or a GitHub Enterprise Server
+instance) is the only working provider.
+
+**Every write goes through a pull request — there is no direct-commit
+path.** A dev team calling this from CI should never get an unreviewed
+commit landing on their default branch; `open_pull_request` creates a
+branch off `base`, commits the given files onto it, and opens a PR — or, if
+a PR from that branch name is already open, pushes the new commit onto it
+and returns the existing PR instead of opening a second one.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/v1/integrations/github/push` | Open a PR writing one unit's `target_text` to `path`, plus its full provenance record as a `{path}.provenance.json` sidecar (`unit_id`, `repo`, `path`, optional `base`/`branch`/`provenance_path`) — records a `context=github` deployment and rebuilds the unit's provenance to include it |
+| `POST` | `/api/v1/integrations/github/export-pr` | Bulk: export a whole project's translated units as a single combined document (`format`: `json` \| `xliff` — the same bundle `GET /api/v1/json/project/{id}` / `GET /api/v1/xliff/project/{id}` produce) and open a PR writing it to `path` |
+| `GET`  | `/api/v1/integrations/github/pull` | Fetch a file's current content at a repo/path/ref (`repo`, `path`, `ref`) — returns `source_text`/`source_id` to hand to `POST /api/v1/translations`; deliberately doesn't create a translation itself |
+| `GET`  | `/api/v1/integrations/github/status` | Whether the provider is configured — never echoes the token |
+
+Configure via `.env` — `REPO_PROVIDER`, `GITHUB_TOKEN` (a classic PAT with
+`repo` scope, or a GitHub App installation token with Contents: Read & write
++ Pull requests: Read & write on the target repo), `GITHUB_API_BASE`
+(`https://api.github.com` for github.com; `https://{host}/api/v3` for GitHub
+Enterprise Server), `GITHUB_BASE_BRANCH` (default `main`), and optionally
+`GITHUB_COMMIT_AUTHOR_NAME`/`GITHUB_COMMIT_AUTHOR_EMAIL` to attribute commits
+to a bot identity instead of the token's own account.
+
+### API Key Authentication
+
+`API_KEY_REQUIRED=true` + `API_KEY=...` gates every `/api/` route behind a
+required `X-API-Key` header (`app/core/security.py`) — off by default, so
+existing local setups and the test suite are unaffected until a deployment
+opts in. Worth turning on once `GITHUB_TOKEN` above gives this app write
+access to a real repo: an external caller then needs this app's own key,
+not just a correctly-shaped request. The TMS webhook
+(`POST /api/v1/integrations/tms/webhook`) is exempt — it already
+authenticates inbound calls via its own shared `?secret=`.
 
 ---
 
@@ -1146,6 +1288,12 @@ cd frontend && npx tsc -b
 cd frontend/demo-target && npx tsc -b
 ```
 
+The [`Makefile`](Makefile) wraps the common ones: `make install` / `migrate` /
+`run` (dev server on `:8001`) / `test` / `lint`, `make frontend-dev` /
+`demo-dev`, `make docker-up` (also `-search` / `-full`) / `docker-down` /
+`docker-clean`, `make docs` (open `/docs`), `make tree`, `make clean` — each
+target has a `##` description line above it in the file.
+
 ---
 
 ## Project Structure
@@ -1157,7 +1305,7 @@ content-provenance/
 ├── app/
 │   ├── main.py                     # FastAPI app, lifespan, router registration, serves frontend/dist/
 │   ├── api/
-│   │   ├── translations.py         # CRUD + deploy + review + batch + versions
+│   │   ├── translations.py         # CRUD + deploy + review + batch + versions; PATCH target (human_edit version) + POST {id}/translate (re-translate in place)
 │   │   ├── notes.py                # Review notes thread
 │   │   ├── provenance.py           # PROV record, PROV-JSON, PROV-N, lineage
 │   │   ├── search.py               # Haystack semantic/BM25 search
@@ -1166,10 +1314,12 @@ content-provenance/
 │   │   ├── json_export.py          # JSON provenance document download and preview — the JSON peer of xliff_export.py
 │   │   ├── json_import.py          # JSON provenance document ingestion — lenient about plain/minimal input shapes
 │   │   ├── integrations.py         # CMS push/pull (Strapi) — app/core/cms_service.py
+│   │   ├── tms.py                  # TMS (Crowdin): /send, /setup-webhook, /webhook, /pull, /status — app/core/tms_service.py
+│   │   ├── github_integration.py   # Repo integration (GitHub): /push, /export-pr, /pull, /status — PR-only — app/core/github_service.py
 │   │   ├── redrive.py              # Redrive runs — classic one-shot pass AND report-gated (from_report_id + routing + second_review), human-in-the-loop approve/reject
 │   │   ├── quality_reports.py      # Quality Report: evaluate a scope, persist/list/export (JSON+PDF), per-unit route override, attach-xcomet / attach-cometkiwi spans
 │   │   ├── images.py               # Image asset upload, context-linking, localization
-│   │   ├── documents.py            # Document import (text/Markdown/CSV + PPTX with shape geometry), segments, deck /structure, list
+│   │   ├── documents.py            # Import (text/Markdown/CSV + PPTX/PDF/DOCX geometry) + POST from pasted text / from-url + append segments; deck /structure, bilingual /segments, export.{pptx,docx,xliff}; shared _translate_blocks + _tm_prefill (TMX near-match suggestion)
 │   │   ├── pages.py                # Phase 8/9/10: fetch+rewrite review, page history, page-level notes, pending-proposals list
 │   │   ├── audit.py                # Phase 11: site i18n/l10n/compliance audit runs + findings
 │   │   ├── tm.py                   # Phase 13: TMX 1.4 translation-memory import
@@ -1192,8 +1342,11 @@ content-provenance/
 │   │   │   └── retrieval.py        # Hybrid vector+graph style/glossary/exemplar context retrieval, pre-translation
 │   │   ├── vendors/                # Phase 14: vendor scorecard aggregation
 │   │   ├── consistency/            # Phase 14: term-drift / term-inconsistency / tone-spread checker
-│   │   ├── integrations/           # CMS provider abstraction — base.py (CMSIntegration ABC), strapi.py, factory.py (Directus/Payload prepared for, not built)
+│   │   ├── integrations/           # CMS + TMS + Repo provider abstractions — base.py (CMSIntegration + TMSIntegration + RepoIntegration ABCs), strapi.py, crowdin.py (branch auto-resolve, string upsert-by-identifier, suggestion/comment, approvals poll, webhook parse), github.py (pull_file + PR-only open_pull_request, idempotent per branch), factory.py (Directus/Payload + Phrase/Lokalise/Transifex prepared for, not built)
 │   │   ├── cms_service.py          # CMS push/pull orchestration — provenance + DeploymentRecord bookkeeping around the integration call
+│   │   ├── tms_service.py          # TMS orchestration — send_unit_for_review (push string + suggestion + quality note) / apply_approved_translation (webhook -> tms_review version + close redrive item)
+│   │   ├── github_service.py       # Repo orchestration — push_translation_to_repo / export_project_to_repo (both PR-only) / pull_source_from_repo
+│   │   ├── security.py             # API_KEY_REQUIRED middleware — gates /api/ routes behind X-API-Key (exempts the TMS webhook's own ?secret= auth)
 │   │   ├── scoring/                # Quality scoring — deterministic + pluggable LLM-judge + automatic metrics
 │   │   │   ├── deterministic.py    # Free floor-checks (ported from peripateticware's QE scorer)
 │   │   │   ├── mqm_types.py        # Phase 15: official 44-item MQM-Core error taxonomy (7 dimensions)
@@ -1211,7 +1364,7 @@ content-provenance/
 │   │   │   ├── engine.py           # RedriveEngine — evaluate() → QualityReport, redrive_from_report() with per-bucket/per-unit routing + a pre-apply second-pass gate; plus the classic run()
 │   │   │   ├── ledger.py           # DB-backed per-provider usage budget
 │   │   │   └── propose.py          # Phase 10: a human's own draft, filed as an ad-hoc PENDING_APPROVAL item
-│   │   ├── documents/              # Phase 7: format extraction + round-trip — pptx_extract.py / pdf_extract.py (PyMuPDF) / docx_extract.py (bilingual reader) / reinsert.py (export.pptx/docx) / ocr.py (Tesseract) / storage.py (original bytes)
+│   │   ├── documents/              # Phase 7: format extraction + round-trip — pptx_extract.py / pdf_extract.py (PyMuPDF) / docx_extract.py (bilingual reader) / reinsert.py (export.pptx/docx) / ocr.py (Tesseract) / storage.py (original bytes) / url_fetch.py (readable page text via headless Chromium, for POST /documents/from-url)
 │   │   ├── quality_report_pdf.py   # Branded Quality Report PDF (reportlab) — issues worst-first, non-commercial-signal page stamp
 │   │   ├── prov_builder.py         # W3C PROV-DM graph builder (text + image), PROV-JSON
 │   │   ├── page_fetch.py           # Phase 8: Playwright fetch, harvest/match/tag/rewrite an arbitrary URL
@@ -1241,7 +1394,7 @@ content-provenance/
 │   │   ├── api/client.ts           # Typed fetch wrapper for the whole API
 │   │   ├── components/             # ReviewFrame, SegmentDrawer (Details/History/Provenance/Metrics/Notes tabs), PageFlaggedList, PageHistory, PageNotes, PendingChanges, AuditReport (+ pages-crawled table), ProvenancePanel (+ lineage/exports), MetricsPanel, ContextImages, QualityBadge, VersionHistory, NotesThread, PageIntro, ModelPicker, LocaleSelect, BarChart, DonutChart
 │   │   ├── data/locales.ts         # Phase 18: top-10-most-spoken + broader language list backing LocaleSelect
-│   │   └── pages/                  # ReviewPage, LiveReviewPage, RedriveConsole (3-step wizard: evaluate → quality report + XCOMET/CometKiwi spans → routed redrive), DeckReview (deck/PDF canvas), DocumentReview (DOCX/flow bilingual reader), ImageReview (+ OCR), DocumentsPage, DocumentViewer, AuditPage, SearchPage, AnalyticsPage, CreateContentPage, StyleGuidesPage, ImportPage, VendorScorecardPage, ConsistencyPage, PublicAuditLanding (branded lead-gen landing, VITE_PUBLIC_SITE builds only)
+│   │   └── pages/                  # ReviewPage, LiveReviewPage, RedriveConsole (3-step wizard: evaluate → quality report + XCOMET/CometKiwi spans → routed redrive; top "Pipeline" panel picks the evaluate/retranslate model per step + toggles the pause/approve-plan/second-review gates; per-bucket "send to Crowdin for review" + a Crowdin status/webhook panel in Tools), DeckReview (deck/PDF canvas), DocumentReview (DOCX/flow bilingual reader), ImageReview (+ OCR), DocumentsPage, DocumentViewer, AuditPage, SearchPage, AnalyticsPage, CreateContentPage, TranslateWorkbench (initial-translation tab: paste / file upload / URL / units / existing-document source, chosen engine, inline edit+approve, TM suggestions, XLIFF assembly), StyleGuidesPage, ImportPage, VendorScorecardPage, ConsistencyPage, PublicAuditLanding (branded lead-gen landing, VITE_PUBLIC_SITE builds only)
 │   ├── review-sdk/                 # The in-context overlay injected into a cooperative target app, or extracted for Phase 10's extension
 │   │   ├── overlay.ts              # Highlight boxes, score/pending coloring, pluggable transport (postMessage or chrome.runtime)
 │   │   ├── harvest.ts              # Phase 10: shared harvest/rewrite DOM walk — compiled once, used by both Playwright and the extension
@@ -1255,7 +1408,9 @@ content-provenance/
 │   │   ├── background.ts           # Service worker relaying messages between the reviewed tab and the Review Shell's tab
 │   │   ├── harvest-content-script.ts  # Injected on demand into the reviewed tab; tags elements, never swaps live text
 │   │   ├── bridge-content-script.ts   # Injected into the Review Shell's own page; relays chrome.runtime <-> window.postMessage
-│   │   └── popup.html / popup.ts   # Toolbar popup — target language, start/stop, mini notes panel
+│   │   ├── popup.html / popup.ts   # Toolbar popup — target language, start/stop, mini notes panel
+│   │   ├── manifest.json / manifest.firefox.json  # Chrome (background.service_worker) / Firefox (background.scripts + gecko id)
+│   │   └── build.mjs               # `npm run build:extension` -> dist/ (Chrome) + dist-firefox/ (Firefox), both gitignored
 │   └── demo-target/                # Minimal fixture app the Review Shell iframes for local verification
 ├── docs/
 │   ├── architecture.svg            # System architecture diagram
@@ -1268,6 +1423,7 @@ content-provenance/
 │   ├── test_redrive.py             # Redrive engine tests incl. human-in-the-loop
 │   ├── test_images.py              # Image asset API tests
 │   ├── test_documents.py           # Document import/segments API tests
+│   ├── test_translate_workbench.py # PATCH target / translate-in-place / POST-from-text / from-url / append segments / export.xliff / TM pre-fill
 │   ├── test_pages.py               # Page fetch/harvest/render + history/diff/as_of tests (real headless-browser render)
 │   ├── test_revert.py              # Version revert API tests
 │   ├── test_propose.py             # Phase 10: human-drafted proposal -> pending -> approve/reject tests
@@ -1281,6 +1437,7 @@ content-provenance/
 │   ├── test_notifications.py       # Audit lead-alert email — smtplib fully mocked, no real SMTP connection made
 │   ├── test_json_export.py         # JSON provenance document export/import, incl. lenient minimal-input import
 │   └── test_cms_integration.py     # CMS push/pull API — offline-stubbed CMSIntegration, no live Strapi needed
+│   └── test_tms_integration.py     # TMS (Crowdin): send / webhook apply / pull / redrive->Crowdin routing — offline-stubbed TMSIntegration
 ├── docker/
 │   └── strapi/Dockerfile           # Generates a real Strapi project via create-strapi-app at build time — see CONTRIBUTING.md
 ├── scripts/

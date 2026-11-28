@@ -26,10 +26,11 @@ from app.api import (
     translations, provenance, search, xliff_export, xliff_import, redrive, images,
     notes, documents, pages, audit, style, tm, vendors, consistency, quality,
     quality_reports, models,
-    json_export, json_import, integrations,
+    json_export, json_import, integrations, tms, github_integration,
 )
 from app.core.database import init_db
 from app.core.haystack_pipeline import init_haystack
+from app.core.security import enforce_api_key
 
 
 @asynccontextmanager
@@ -66,6 +67,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# API_KEY_REQUIRED=true gates every /api/ route behind X-API-Key (see
+# app/core/security.py) — off by default, so this is a no-op until a
+# deployment opts in.
+app.middleware("http")(enforce_api_key)
+
 # Register routers
 app.include_router(translations.router, prefix="/api/v1/translations", tags=["Translations"])
 app.include_router(notes.router, prefix="/api/v1/translations", tags=["Notes"])
@@ -99,6 +105,8 @@ app.include_router(quality_reports.router, prefix="/api/v1/quality", tags=["Qual
 app.include_router(quality.router, prefix="/api/v1/quality", tags=["Automatic Quality Metrics"])
 app.include_router(models.router, prefix="/api/v1/models", tags=["Model Discovery"])
 app.include_router(integrations.router, prefix="/api/v1/integrations/cms", tags=["CMS Integrations"])
+app.include_router(tms.router, prefix="/api/v1/integrations/tms", tags=["TMS Integrations"])
+app.include_router(github_integration.router, prefix="/api/v1/integrations/github", tags=["GitHub Integration"])
 
 
 # The Review Shell (frontend/) is a Vite+React app now, not a static HTML
@@ -181,4 +189,12 @@ async def spa_fallback(full_path: str):
 
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
+    # settings.* already reflects .env (config.py runs load_dotenv on import).
+    # Don't hardcode 8000 here — it collides with an unrelated local stack;
+    # the documented port is 8001 (APP_PORT in .env / docker-compose.yml).
+    from app.core.config import settings
+
+    uvicorn.run(
+        "app.main:app", host=settings.app_host, port=settings.app_port,
+        reload=settings.app_reload,
+    )
