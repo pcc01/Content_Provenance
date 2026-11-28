@@ -53,5 +53,12 @@ jobs:
         # exists for the Dockerfile's separate (non-dev) runtime image.
         run: pip install -e ".[dev]"
 
+      - name: Install Playwright browser
+        # tests/test_pages.py and tests/test_audit.py drive a real headless
+        # Chromium to harvest/render pages (Phase 8/11) — same
+        # `playwright install chromium` CONTRIBUTING.md's setup documents,
+        # plus --with-deps for the OS-level libs a fresh runner lacks.
+        run: playwright install --with-deps chromium
+
       - name: Run tests
         run: PYTHONPATH=. pytest -v
