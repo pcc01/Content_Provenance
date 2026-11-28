@@ -44,6 +44,20 @@ dependencies = [
   # unconditionally for Phase 13's style-guide/glossary embedding columns,
   # same as requirements.txt already treats it.
   "pgvector>=0.2.0",
+  # The rest of this list was missing entirely — requirements.txt (what
+  # Dockerfile actually installs) already carries all of these as plain,
+  # non-optional dependencies; pyproject.toml (what `pip install -e .`,
+  # i.e. CONTRIBUTING.md's documented setup and CI, actually installs)
+  # just hadn't been kept in sync, so app.main failed to import on any
+  # fresh install going through pyproject.toml instead of requirements.txt.
+  "langdetect>=1.0.9",
+  "reportlab>=4.2.0",
+  "nltk>=3.9",
+  "python-pptx>=0.6.23",
+  "python-docx>=1.1.0",
+  "pymupdf>=1.24.0",
+  "pytesseract>=0.3.10",
+  "Pillow>=10.0.0",
 ]
 
 [project.optional-dependencies]
