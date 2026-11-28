@@ -40,6 +40,10 @@ dependencies = [
   "sqlalchemy[asyncio]>=2.0.0",
   "alembic>=1.13.0",
   "playwright>=1.47.0",
+  # Not optional: app/core/db/models.py imports pgvector.sqlalchemy.Vector
+  # unconditionally for Phase 13's style-guide/glossary embedding columns,
+  # same as requirements.txt already treats it.
+  "pgvector>=0.2.0",
 ]
 
 [project.optional-dependencies]
@@ -51,7 +55,6 @@ dev = [
 ]
 deepl   = ["deepl>=1.18.0"]
 google  = ["google-cloud-translate>=3.15.0"]
-pgvector = ["pgvector>=0.2.0"]
 qdrant  = ["qdrant-client>=1.9.0"]
 
 [project.urls]
