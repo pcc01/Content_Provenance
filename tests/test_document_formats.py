@@ -1,10 +1,15 @@
 """Phase 7 (deferred items) — PDF extraction (real, PyMuPDF has no lxml),
-DOCX/PPTX round-trip + OCR graceful-degradation (lxml / the Tesseract binary
-are unavailable in CI), and the original-bytes storage helper.
+DOCX/PPTX round-trip + OCR graceful-degradation, and the original-bytes
+storage helper. The Tesseract *binary* genuinely isn't on PATH in CI, so
+ocr_available() is exercised for real; python-docx/python-pptx are real
+dependencies here (see requirements.txt), so those degradation checks force
+the "not importable" condition themselves (via sys.modules / monkeypatch)
+instead.
 Run with: PYTHONPATH=. pytest tests/test_document_formats.py -v
 """
 
 import io
+import sys
 
 import pytest
 
@@ -71,7 +76,11 @@ async def test_pdf_import_and_structure_endpoint(client):
 
 # ── DOCX / OCR / round-trip — degradation in CI ────────────────────────────
 
-def test_docx_unavailable_in_ci():
+def test_docx_reports_unavailable_when_import_fails(monkeypatch):
+    # Forces the real ImportError python-docx/lxml being blocked would
+    # raise, regardless of whether it's actually installed here —
+    # docx_available() must degrade to False, not raise.
+    monkeypatch.setitem(sys.modules, "docx", None)
     assert docx_available() is False
 
 
@@ -80,7 +89,8 @@ def test_ocr_unavailable_without_tesseract_binary():
 
 
 @pytest.mark.asyncio
-async def test_docx_import_503(client):
+async def test_docx_import_503(client, monkeypatch):
+    monkeypatch.setattr("app.api.documents.docx_available", lambda: False)
     files = {"file": ("memo.docx", io.BytesIO(b"PK\x03\x04 not a docx"), "application/octet-stream")}
     data = {"source_language": "en-US", "target_language": "fr-FR", "method": "ai"}
     resp = await client.post("/api/v1/documents/import", files=files, data=data)
@@ -88,10 +98,12 @@ async def test_docx_import_503(client):
 
 
 @pytest.mark.asyncio
-async def test_export_pptx_503_when_pptx_unavailable(client):
+async def test_export_pptx_503_when_pptx_unavailable(client, monkeypatch):
     from app.core.database import get_db, init_db
     from app.models.schemas import Document as DocumentModel
     from app.models.schemas import DocumentFormat
+
+    monkeypatch.setattr("app.api.documents.pptx_available", lambda: False)
 
     await init_db()
     db = get_db()

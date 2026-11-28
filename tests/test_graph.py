@@ -129,11 +129,18 @@ async def test_glossary_preferred_over_traversal():
 
 
 @pytest.mark.asyncio
-async def test_retrieve_style_context_falls_back_without_embeddings_and_expands_siblings():
-    """No embedding model is installed in this test environment (see
-    app/core/graph/embeddings.py) — retrieval must fall back to locale
-    filtering rather than raising, and still perform the graph expansion
-    step (sibling rules in the same guide)."""
+async def test_retrieve_style_context_falls_back_without_embeddings_and_expands_siblings(monkeypatch):
+    """Forces embed_text() to report "no embedding available" (sentence-
+    transformers IS a real dependency here — see requirements.txt — but
+    this test seeds rules without ever indexing their embeddings, so a real
+    vector search would just find nothing) — retrieval must fall back to
+    locale filtering rather than raising, and still perform the graph
+    expansion step (sibling rules in the same guide)."""
+    async def _no_embedding(text):
+        return None
+
+    monkeypatch.setattr("app.core.graph.retrieval.embed_text", _no_embedding)
+
     await init_db()
     db = get_db()
 

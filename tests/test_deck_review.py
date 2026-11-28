@@ -1,11 +1,14 @@
 """Phase 7 — slide-deck structural extraction + the /documents/{id}/structure
-endpoint. python-pptx (via lxml) isn't importable in CI, so the real .pptx
-parse is covered by graceful-degradation checks; the structure endpoint and
-the geometry helper are covered directly.
+endpoint. python-pptx is a real dependency here (see requirements.txt), so
+the graceful-degradation checks below force the "not importable" condition
+themselves (via sys.modules / monkeypatch) rather than relying on the
+environment actually lacking it; the structure endpoint and the geometry
+helper are covered directly.
 Run with: PYTHONPATH=. pytest tests/test_deck_review.py -v
 """
 
 import io
+import sys
 
 import pytest
 
@@ -24,13 +27,17 @@ def test_frac_normalizes_and_guards():
     assert _frac("x", 100) is None
 
 
-def test_pptx_reports_unavailable_when_not_importable():
-    # lxml is blocked in this environment — extract_pptx must degrade, not raise at import.
+def test_pptx_reports_unavailable_when_import_fails(monkeypatch):
+    # Forces the real ImportError python-pptx/lxml being blocked would
+    # raise, regardless of whether it's actually installed here —
+    # pptx_available() must degrade to False, not raise.
+    monkeypatch.setitem(sys.modules, "pptx", None)
     assert pptx_available() is False
 
 
 @pytest.mark.asyncio
-async def test_pptx_import_returns_503_when_unavailable(client):
+async def test_pptx_import_returns_503_when_unavailable(client, monkeypatch):
+    monkeypatch.setattr("app.api.documents.pptx_available", lambda: False)
     files = {"file": ("deck.pptx", io.BytesIO(b"PK\x03\x04 not really a pptx"), "application/vnd.openxmlformats-officedocument.presentationml.presentation")}
     data = {"source_language": "en-US", "target_language": "fr-FR", "method": "ai"}
     resp = await client.post("/api/v1/documents/import", files=files, data=data)
