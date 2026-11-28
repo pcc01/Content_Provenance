@@ -5,6 +5,7 @@
 > actor, not just labeled "AI" or "human." Built with **FastAPI**,
 > **Haystack**, **XLIFF 2.0**, and **W3C PROV-DM**.
 
+[![Tests](https://github.com/pcc01/content-provenance/actions/workflows/tests.yml/badge.svg)](https://github.com/pcc01/content-provenance/actions/workflows/tests.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688.svg)](https://fastapi.tiangolo.com/)
 [![XLIFF 2.0](https://img.shields.io/badge/XLIFF-2.0%20ISO%2021720-orange.svg)](https://docs.oasis-open.org/xliff/xliff-core/v2.0/)

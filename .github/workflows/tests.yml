@@ -1,0 +1,57 @@
+name: Tests
+
+# Mirrors CONTRIBUTING.md's documented local test flow exactly: a reachable
+# Postgres (here, a service container using the same pgvector/pgvector:pg16
+# image as docker-compose.yml's postgres service, since Phase 13's embedding
+# columns need the `vector` extension before create_all compiles them — see
+# tests/conftest.py), then `PYTHONPATH=. pytest -v`. TRANSLATION_PROVIDER and
+# HAYSTACK_DOCUMENT_STORE are left at their config.py defaults (mock /
+# memory), so no external API key or vector store is needed to run the suite.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: provenance
+          POSTGRES_USER: provenance_user
+          POSTGRES_PASSWORD: changeme
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U provenance_user -d provenance"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: provenance
+      POSTGRES_USER: provenance_user
+      POSTGRES_PASSWORD: changeme
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        # Mirrors CONTRIBUTING.md's "Development Setup" step exactly
+        # (`pip install -e ".[dev]"`) — pyproject.toml's own dependency list
+        # already covers everything requirements.txt does; that file only
+        # exists for the Dockerfile's separate (non-dev) runtime image.
+        run: pip install -e ".[dev]"
+
+      - name: Run tests
+        run: PYTHONPATH=. pytest -v

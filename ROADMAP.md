@@ -179,6 +179,7 @@ for the full design.
 | `.gitignore` | ✅ | Python, venv, node_modules, secrets, ML models, runtime image storage |
 | MIT License | ✅ | |
 | CONTRIBUTING.md | ✅ | |
+| CI (GitHub Actions) | ✅ | `.github/workflows/tests.yml` — `pytest` against a `pgvector/pgvector:pg16` service container on every push/PR, mirroring `CONTRIBUTING.md`'s local test setup |
 
 ### Review Shell (Frontend)
 
