@@ -76,6 +76,23 @@ process startup, **and the specific model within a provider is read live**
 pulled models, LMStudio/vLLM's currently-loaded model, and whatever your
 Claude/OpenAI/Gemini API key actually has access to.
 
+None of this lives in a silo, either: a **CMS integration** (Strapi) pushes
+a finished translation straight into a CMS entry and pulls source content
+back out; a **TMS integration** (Crowdin) sits *around* an existing
+translation workflow — pre-translate and quality-gate before a string
+reaches the human queue, then pull the approved result back into this
+system's provenance/redrive pipeline; and a **repo integration** (GitHub)
+lets a dev team pull content straight from their own repo or push a
+translation — and its full provenance record — back into one, always via
+an opened pull request, never an unreviewed direct commit. All three follow
+the same small provider-abstraction contract (`app/core/integrations/`), so
+a new CMS/TMS/repo provider is a connector away, not a rewrite. See
+[CMS Integration (Strapi)](#cms-integration-strapi),
+[TMS Integration (Crowdin)](#tms-integration-crowdin), and
+[Repo Integration (GitHub)](#repo-integration-github) below — and turn on
+`API_KEY_REQUIRED` (see [API Key Authentication](#api-key-authentication))
+before handing any of these write paths to another team.
+
 The Review Shell is segmented into four workflows matching how the work
 actually happens: **Content Creation** (define voice, import legacy content
 — TMX, XLIFF, CSV, or documents — write/check new copy, and the Translate
