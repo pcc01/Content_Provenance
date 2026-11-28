@@ -60,5 +60,22 @@ jobs:
         # plus --with-deps for the OS-level libs a fresh runner lacks.
         run: playwright install --with-deps chromium
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build the review-sdk harvest/overlay bundles
+        # app/core/page_fetch.py's fetch_and_render (Phase 8) injects
+        # frontend/review-sdk/dist/harvest.js into every rendered page —
+        # without it, every tests/test_pages.py render test gets a 502
+        # ("harvest.js not found — run `npm run build:sdk`"), which is
+        # exactly what this step exists to avoid.
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:sdk
+
       - name: Run tests
         run: PYTHONPATH=. pytest -v
