@@ -1037,6 +1037,49 @@ full **Redrive Console → Crowdin → approve → pull** loop closing the
 endpoint shares `/pull`'s apply path; a live webhook check just needs a
 public callback URL.
 
+### Repo Integration (GitHub)
+
+The "push content in and extract content to GitHub or a dev team's own
+tools" path — a GitHub repo as a content source/sink, for teams that keep
+copy/content in version control rather than a CMS. Provider-abstracted the
+same way as the CMS/TMS integrations above (`RepoIntegration` +
+`get_repo_integration()`, `app/core/integrations/base.py` / `github.py` /
+`factory.py`); **GitHub** (github.com or a GitHub Enterprise Server
+instance) is the only working provider.
+
+**Every write goes through a pull request — there is no direct-commit
+path.** A dev team calling this from CI should never get an unreviewed
+commit landing on their default branch; `open_pull_request` creates a
+branch off `base`, commits the given files onto it, and opens a PR — or, if
+a PR from that branch name is already open, pushes the new commit onto it
+and returns the existing PR instead of opening a second one.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/v1/integrations/github/push` | Open a PR writing one unit's `target_text` to `path`, plus its full provenance record as a `{path}.provenance.json` sidecar (`unit_id`, `repo`, `path`, optional `base`/`branch`/`provenance_path`) — records a `context=github` deployment and rebuilds the unit's provenance to include it |
+| `POST` | `/api/v1/integrations/github/export-pr` | Bulk: export a whole project's translated units as a single combined document (`format`: `json` \| `xliff` — the same bundle `GET /api/v1/json/project/{id}` / `GET /api/v1/xliff/project/{id}` produce) and open a PR writing it to `path` |
+| `GET`  | `/api/v1/integrations/github/pull` | Fetch a file's current content at a repo/path/ref (`repo`, `path`, `ref`) — returns `source_text`/`source_id` to hand to `POST /api/v1/translations`; deliberately doesn't create a translation itself |
+| `GET`  | `/api/v1/integrations/github/status` | Whether the provider is configured — never echoes the token |
+
+Configure via `.env` — `REPO_PROVIDER`, `GITHUB_TOKEN` (a classic PAT with
+`repo` scope, or a GitHub App installation token with Contents: Read & write
++ Pull requests: Read & write on the target repo), `GITHUB_API_BASE`
+(`https://api.github.com` for github.com; `https://{host}/api/v3` for GitHub
+Enterprise Server), `GITHUB_BASE_BRANCH` (default `main`), and optionally
+`GITHUB_COMMIT_AUTHOR_NAME`/`GITHUB_COMMIT_AUTHOR_EMAIL` to attribute commits
+to a bot identity instead of the token's own account.
+
+### API Key Authentication
+
+`API_KEY_REQUIRED=true` + `API_KEY=...` gates every `/api/` route behind a
+required `X-API-Key` header (`app/core/security.py`) — off by default, so
+existing local setups and the test suite are unaffected until a deployment
+opts in. Worth turning on once `GITHUB_TOKEN` above gives this app write
+access to a real repo: an external caller then needs this app's own key,
+not just a correctly-shaped request. The TMS webhook
+(`POST /api/v1/integrations/tms/webhook`) is exempt — it already
+authenticates inbound calls via its own shared `?secret=`.
+
 ---
 
 ## Production Deployment
@@ -1272,6 +1315,7 @@ content-provenance/
 │   │   ├── json_import.py          # JSON provenance document ingestion — lenient about plain/minimal input shapes
 │   │   ├── integrations.py         # CMS push/pull (Strapi) — app/core/cms_service.py
 │   │   ├── tms.py                  # TMS (Crowdin): /send, /setup-webhook, /webhook, /pull, /status — app/core/tms_service.py
+│   │   ├── github_integration.py   # Repo integration (GitHub): /push, /export-pr, /pull, /status — PR-only — app/core/github_service.py
 │   │   ├── redrive.py              # Redrive runs — classic one-shot pass AND report-gated (from_report_id + routing + second_review), human-in-the-loop approve/reject
 │   │   ├── quality_reports.py      # Quality Report: evaluate a scope, persist/list/export (JSON+PDF), per-unit route override, attach-xcomet / attach-cometkiwi spans
 │   │   ├── images.py               # Image asset upload, context-linking, localization
@@ -1298,9 +1342,11 @@ content-provenance/
 │   │   │   └── retrieval.py        # Hybrid vector+graph style/glossary/exemplar context retrieval, pre-translation
 │   │   ├── vendors/                # Phase 14: vendor scorecard aggregation
 │   │   ├── consistency/            # Phase 14: term-drift / term-inconsistency / tone-spread checker
-│   │   ├── integrations/           # CMS + TMS provider abstractions — base.py (CMSIntegration + TMSIntegration ABCs), strapi.py, crowdin.py (branch auto-resolve, string upsert-by-identifier, suggestion/comment, approvals poll, webhook parse), factory.py (Directus/Payload + Phrase/Lokalise/Transifex prepared for, not built)
+│   │   ├── integrations/           # CMS + TMS + Repo provider abstractions — base.py (CMSIntegration + TMSIntegration + RepoIntegration ABCs), strapi.py, crowdin.py (branch auto-resolve, string upsert-by-identifier, suggestion/comment, approvals poll, webhook parse), github.py (pull_file + PR-only open_pull_request, idempotent per branch), factory.py (Directus/Payload + Phrase/Lokalise/Transifex prepared for, not built)
 │   │   ├── cms_service.py          # CMS push/pull orchestration — provenance + DeploymentRecord bookkeeping around the integration call
 │   │   ├── tms_service.py          # TMS orchestration — send_unit_for_review (push string + suggestion + quality note) / apply_approved_translation (webhook -> tms_review version + close redrive item)
+│   │   ├── github_service.py       # Repo orchestration — push_translation_to_repo / export_project_to_repo (both PR-only) / pull_source_from_repo
+│   │   ├── security.py             # API_KEY_REQUIRED middleware — gates /api/ routes behind X-API-Key (exempts the TMS webhook's own ?secret= auth)
 │   │   ├── scoring/                # Quality scoring — deterministic + pluggable LLM-judge + automatic metrics
 │   │   │   ├── deterministic.py    # Free floor-checks (ported from peripateticware's QE scorer)
 │   │   │   ├── mqm_types.py        # Phase 15: official 44-item MQM-Core error taxonomy (7 dimensions)

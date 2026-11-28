@@ -190,6 +190,27 @@ class Settings:
     crowdin_webhook_secret: str = os.getenv("CROWDIN_WEBHOOK_SECRET", "")
     crowdin_timeout_seconds: float = float(os.getenv("CROWDIN_TIMEOUT_SECONDS", "20"))
 
+    # ── Repo Integration (GitHub) ────────────────────────────────────────────
+    # "Push content in and extract content to GitHub" — a dev team's own repo
+    # as a content source/sink. PR-only by design (see app/api/
+    # github_integration.py / ROADMAP.md): there is no direct-commit-to-base
+    # path, only open_pull_request. Only "github" is implemented.
+    repo_provider: str = os.getenv("REPO_PROVIDER", "github")
+    # Classic PAT (repo scope) or a GitHub App installation token with
+    # Contents: Read & write + Pull requests: Read & write on the target repo.
+    github_token: str = os.getenv("GITHUB_TOKEN", "")
+    # https://api.github.com for github.com; https://{host}/api/v3 for a
+    # GitHub Enterprise Server instance.
+    github_api_base: str = os.getenv("GITHUB_API_BASE", "https://api.github.com")
+    # Default base branch a pull request targets when a request doesn't
+    # specify one.
+    github_base_branch: str = os.getenv("GITHUB_BASE_BRANCH", "main")
+    # Optional — attributes commits to a named bot identity instead of the
+    # token's own account. Both or neither.
+    github_commit_author_name: str = os.getenv("GITHUB_COMMIT_AUTHOR_NAME", "")
+    github_commit_author_email: str = os.getenv("GITHUB_COMMIT_AUTHOR_EMAIL", "")
+    github_timeout_seconds: float = float(os.getenv("GITHUB_TIMEOUT_SECONDS", "20"))
+
     # ── CORS ──────────────────────────────────────────────────────────────────
     @property
     def cors_origins(self) -> List[str]:
